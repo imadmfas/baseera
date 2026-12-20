@@ -9,7 +9,10 @@ import java.net.URL
 /** دور في المحادثة: سؤال المستخدم أو جواب النموذج. */
 data class Turn(val fromUser: Boolean, val text: String)
 
-class VisionException(message: String) : Exception(message)
+/** نوع الخطأ يحدد التصرف: الازدحام يُعاد معه الطلب، وتجاوز الحصة ينتظر، والباقي يُعرض. */
+enum class Failure { OVERLOADED, QUOTA, BAD_KEY, BAD_MODEL, OTHER }
+
+class VisionException(message: String, val kind: Failure = Failure.OTHER) : Exception(message)
 
 /**
  * عميل نموذج الرؤية (Gemini API).
@@ -19,6 +22,9 @@ class VisionException(message: String) : Exception(message)
 object VisionClient {
 
     const val DEFAULT_MODEL = "gemini-3.6-flash"
+    /** نموذج بديل يُجرَّب إذا بقي النموذج الأساسي مزدحمًا. */
+    const val FALLBACK_MODEL = "gemini-3.5-flash"
+    private val RETRY_DELAYS_MS = longArrayOf(1500, 3500)
     private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
 
     /** يبني جسم الطلب. الصورة ترافق أول دور للمستخدم فقط، وتغيب في الطلبات النصية كتلخيص المحاضرة. */
@@ -47,7 +53,7 @@ object VisionClient {
     /** يستخرج نص الجواب، أو يرمي خطأ برسالة مفهومة. */
     fun parseResponse(body: String): String {
         val json = try { JSONObject(body) } catch (e: Exception) { throw VisionException("رد غير مفهوم من الخدمة") }
-        json.optJSONObject("error")?.let { throw VisionException(it.optString("message", "خطأ من الخدمة")) }
+        json.optJSONObject("error")?.let { throw VisionException(it.optString("message", "خطأ من الخدمة"), classify(it)) }
         val candidates = json.optJSONArray("candidates")
         if (candidates == null || candidates.length() == 0) {
             val reason = json.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
@@ -64,13 +70,52 @@ object VisionClient {
         return text
     }
 
+    private fun classify(error: JSONObject): Failure {
+        val status = error.optString("status")
+        val message = error.optString("message")
+        return when {
+            error.optInt("code") == 503 || status == "UNAVAILABLE" -> Failure.OVERLOADED
+            error.optInt("code") == 429 || status == "RESOURCE_EXHAUSTED" -> Failure.QUOTA
+            error.optInt("code") == 404 || status == "NOT_FOUND" -> Failure.BAD_MODEL
+            message.contains("API key", ignoreCase = true) || status == "PERMISSION_DENIED" || status == "UNAUTHENTICATED" -> Failure.BAD_KEY
+            else -> Failure.OTHER
+        }
+    }
+
+    /**
+     * يعيد المحاولة عند ازدحام الخدمة، ثم ينتقل إلى النموذج البديل.
+     * [once] ينفّذ نداءً واحدًا لنموذج معيّن، و[pause] ينتظر؛ فُصلا حتى يُختبر المنطق دون شبكة.
+     */
+    fun <T> withRetry(model: String, pause: (Long) -> Unit = { Thread.sleep(it) }, once: (String) -> T): T {
+        var overloaded: VisionException? = null
+        for (candidate in listOf(model, FALLBACK_MODEL).distinct()) {
+            for (attempt in 0..RETRY_DELAYS_MS.size) {
+                try {
+                    return once(candidate)
+                } catch (e: VisionException) {
+                    when {
+                        e.kind == Failure.OVERLOADED -> overloaded = e
+                        // النموذج البديل غير متاح لهذا المفتاح: يبقى خطأ الازدحام هو المعروض.
+                        overloaded != null && candidate != model -> throw overloaded
+                        else -> throw e
+                    }
+                    if (attempt < RETRY_DELAYS_MS.size) pause(RETRY_DELAYS_MS[attempt])
+                }
+            }
+        }
+        throw overloaded ?: VisionException("تعذر الوصول إلى الخدمة")
+    }
+
     /** يزيل رموز التنسيق التي يقرؤها محرك النطق حرفيًا. */
     fun cleanForSpeech(s: String): String =
         s.replace(Regex("[*#`_>|]"), "").replace(Regex("[ \\t]+"), " ").replace(Regex("\\n{3,}"), "\n\n").trim()
 
     /** نداء شبكي حاجب؛ يُستدعى من خيط خلفي. */
     @Throws(IOException::class, VisionException::class)
-    fun ask(apiKey: String, model: String, imageBase64: String?, turns: List<Turn>): String {
+    fun ask(apiKey: String, model: String, imageBase64: String?, turns: List<Turn>): String =
+        withRetry(model) { askOnce(apiKey, it, imageBase64, turns) }
+
+    private fun askOnce(apiKey: String, model: String, imageBase64: String?, turns: List<Turn>): String {
         val conn = URL("$BASE$model:generateContent").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -83,7 +128,9 @@ object VisionClient {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299 && body.isEmpty()) throw VisionException("رمز الخطأ $code")
+            if (code !in 200..299 && body.isEmpty()) {
+                throw VisionException("رمز الخطأ $code", if (code == 503) Failure.OVERLOADED else if (code == 429) Failure.QUOTA else Failure.OTHER)
+            }
             return parseResponse(body)
         } finally {
             conn.disconnect()

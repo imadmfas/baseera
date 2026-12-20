@@ -105,4 +105,54 @@ class VisionClientTest {
         assertEquals(heads.size, heads.toSet().size)
         assertTrue(BoardPrompt.summary(listOf("أ", "ب")).contains("اللقطة 2"))
     }
+
+    private val busy = """{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}"""
+    private fun kindOf(body: String) = assertThrows(VisionException::class.java) { VisionClient.parseResponse(body) }.kind
+
+    @Test
+    fun classifiesServiceErrors() {
+        assertEquals(Failure.OVERLOADED, kindOf(busy))
+        assertEquals(Failure.QUOTA, kindOf("""{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"quota"}}"""))
+        assertEquals(Failure.BAD_MODEL, kindOf("""{"error":{"code":404,"status":"NOT_FOUND","message":"no model"}}"""))
+        assertEquals(Failure.BAD_KEY, kindOf("""{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid"}}"""))
+    }
+
+    @Test
+    fun retriesWhenBusyThenSucceeds() {
+        val calls = mutableListOf<String>(); val waits = mutableListOf<Long>()
+        val r = VisionClient.withRetry("m", { waits.add(it) }) { model ->
+            calls.add(model)
+            if (calls.size < 3) throw VisionException("busy", Failure.OVERLOADED) else "ok"
+        }
+        assertEquals("ok", r)
+        assertEquals(listOf("m", "m", "m"), calls)
+        assertEquals(2, waits.size)
+    }
+
+    @Test
+    fun fallsBackToSecondModelWhenFirstStaysBusy() {
+        val calls = mutableListOf<String>()
+        val r = VisionClient.withRetry("m", {}) { model ->
+            calls.add(model)
+            if (model == "m") throw VisionException("busy", Failure.OVERLOADED) else "ok"
+        }
+        assertEquals("ok", r)
+        assertEquals(listOf("m", "m", "m", VisionClient.FALLBACK_MODEL), calls)
+    }
+
+    @Test
+    fun reportsBusyWhenFallbackIsUnavailableAndNeverRetriesOtherErrors() {
+        val e = assertThrows(VisionException::class.java) {
+            VisionClient.withRetry("m", {}) { model ->
+                if (model == "m") throw VisionException("busy", Failure.OVERLOADED)
+                else throw VisionException("no model", Failure.BAD_MODEL)
+            }
+        }
+        assertEquals(Failure.OVERLOADED, e.kind)
+        var n = 0
+        assertThrows(VisionException::class.java) {
+            VisionClient.withRetry("m", {}) { n++; throw VisionException("key", Failure.BAD_KEY) }
+        }
+        assertEquals(1, n)
+    }
 }

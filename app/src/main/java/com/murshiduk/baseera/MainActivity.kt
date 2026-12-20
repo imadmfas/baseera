@@ -183,7 +183,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             lastAnswer = spoken
             say(spoken)
         } catch (e: VisionException) {
-            say(getString(R.string.error_prefix, e.message ?: ""))
+            say(
+                when (e.kind) {
+                    Failure.OVERLOADED -> getString(R.string.error_busy)
+                    Failure.QUOTA -> getString(R.string.error_quota)
+                    Failure.BAD_KEY -> getString(R.string.error_key)
+                    Failure.BAD_MODEL -> getString(R.string.error_model)
+                    Failure.OTHER -> getString(R.string.error_prefix, e.message ?: "")
+                }
+            )
         } catch (e: IOException) {
             say(getString(R.string.error_network))
         }
