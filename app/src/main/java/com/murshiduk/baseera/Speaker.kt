@@ -86,6 +86,14 @@ class Speaker(
         }
     }
 
+    /** يبدأ بثًّا صوتيًّا جديدًا ويعيد رقمه؛ المقاطع التي تحمل رقمًا أقدم تُهمل. */
+    fun beginStream(): Int { stop(); return epoch }
+
+    /** مقطع صوتي خام (PCM 24 كيلوهرتز) من الوضع المباشر، يُشغَّل بالترتيب. */
+    fun enqueuePcm(pcm: ByteArray, mine: Int) {
+        worker.execute { if (mine == epoch) write(pcm, 0, mine) }
+    }
+
     fun stop() {
         epoch++
         try { connection?.disconnect() } catch (_: Exception) {}

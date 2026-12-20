@@ -213,4 +213,43 @@ class VisionClientTest {
         assertThrows(VisionException::class.java) { CloudVoice.audioOf("""{"error":{"message":"no access"}}""") }
         assertEquals("V0FW", CloudVoice.unaryAudioOf("""{"steps":[{"type":"model_output","content":[{"type":"audio","data":"V0FW"}]}]}"""))
     }
+
+    @Test
+    fun liveMessagesHaveTheDocumentedShape() {
+        val setup = LiveProtocol.setup("gemini-3.8-live", "Kore", "sys").getJSONObject("setup")
+        assertEquals("models/gemini-3.8-live", setup.getString("model"))
+        val gen = setup.getJSONObject("generationConfig")
+        assertEquals("AUDIO", gen.getJSONArray("responseModalities").getString(0))
+        assertEquals("Kore", gen.getJSONObject("speechConfig").getJSONObject("voiceConfig").getJSONObject("prebuiltVoiceConfig").getString("voiceName"))
+        assertTrue(setup.has("outputAudioTranscription"))
+        val video = LiveProtocol.frame("QUJD").getJSONObject("realtimeInput").getJSONObject("video")
+        assertEquals("image/jpeg", video.getString("mimeType"))
+        assertEquals("QUJD", video.getString("data"))
+        assertEquals("س", LiveProtocol.text("س").getJSONObject("realtimeInput").getString("text"))
+    }
+
+    @Test
+    fun liveServerFramesAreParsed() {
+        assertTrue(LiveProtocol.parse("""{"setupComplete":{}}""").setupComplete)
+        val ev = LiveProtocol.parse(
+            """{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"QUJD"}}]},"outputTranscription":{"text":"هذه ورقة"}}}"""
+        )
+        assertEquals(listOf("QUJD"), ev.audio)
+        assertEquals("هذه ورقة", ev.text)
+        assertFalse(ev.turnComplete)
+        assertTrue(LiveProtocol.parse("""{"serverContent":{"turnComplete":true}}""").turnComplete)
+        assertTrue(LiveProtocol.parse("""{"goAway":{"timeLeft":"5s"}}""").goAway)
+        assertEquals("bad", LiveProtocol.parse("""{"error":{"message":"bad"}}""").error)
+        assertEquals(LiveEvent(), LiveProtocol.parse("not json"))
+    }
+
+    @Test
+    fun liveSystemPromptNeverAsksForQuranTagsOrRecitation() {
+        val live = Prompts.LIVE_SYSTEM
+        assertFalse(live.contains("[[Q"))
+        assertFalse(live.contains("الوسم"))
+        assertTrue(live.contains("فلا تتلُ ألفاظ الآيات"))
+        assertTrue(live.contains("لا تقترح جرعة"))
+        assertTrue(Prompts.SYSTEM.contains("[[Q 2:255-257]]"))
+    }
 }

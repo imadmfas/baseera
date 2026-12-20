@@ -142,6 +142,94 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         Thread { VisionClient.prewarm() }.start()
+        prepareLive()
+    }
+
+    override fun onPause() {
+        liveSpare?.close(); liveSpare = null
+        liveCurrent?.close(); liveCurrent = null
+        super.onPause()
+    }
+
+    // ---------- الوضع المباشر (Gemini Live) ----------
+
+    private var liveSpare: LiveSession? = null
+    private var liveCurrent: LiveSession? = null
+    private var liveFailures = 0
+    private var liveNote = ""
+
+    private fun voiceName() = prefs.getString("voice", "").orEmpty().trim().ifEmpty { CloudVoice.DEFAULT_VOICE }
+    private fun liveEnabled() = prefs.getBoolean("live", true) && liveFailures < 2 && apiKey().isNotEmpty()
+    private fun newLive() = LiveSession(apiKey(), LiveProtocol.DEFAULT_MODEL, voiceName()).also { it.connect() }
+
+    /** يفتح جلسة احتياطية مسبقًا، فتكون جاهزة لحظة الالتقاط. */
+    private fun prepareLive() {
+        if (!liveEnabled()) return
+        if (liveSpare == null || liveSpare?.state == LiveSession.State.CLOSED) liveSpare = newLive()
+    }
+
+    /** جلسة جديدة لكل صورة: الجلسة التي تحمل صورة قصيرة العمر، والصور السابقة تشوّش الجواب. */
+    private suspend fun takeLive(): LiveSession? {
+        val s = liveSpare?.takeIf { it.state != LiveSession.State.CLOSED } ?: newLive()
+        liveSpare = null
+        val t0 = System.currentTimeMillis()
+        while (s.state == LiveSession.State.CONNECTING && System.currentTimeMillis() - t0 < 3000) kotlinx.coroutines.delay(50)
+        if (s.state == LiveSession.State.READY) return s
+        liveNote = "مباشر: " + (s.error ?: "لم يكتمل الاتصال")
+        liveFailures++
+        s.close()
+        return null
+    }
+
+    /**
+     * يسأل عبر الجلسة المباشرة ويشغّل الصوت فور وصوله.
+     * يعيد false إذا لم يصل أي صوت، فيُستعمل المسار النصي بدلًا منه.
+     */
+    private suspend fun runLive(s: LiveSession, image: String?, attempt: List<Turn>, prep: String, onSuccess: (String) -> Unit = {}): Boolean {
+        val done = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val started = System.currentTimeMillis()
+        var firstAudio = -1L
+        val transcript = StringBuilder()
+        val stream = speaker.beginStream()
+        binding.status.text = getString(R.string.thinking)
+        startWaiting()
+        s.onEvent = { ev ->
+            for (a in ev.audio) speaker.enqueuePcm(Base64.decode(a, Base64.DEFAULT), stream)
+            runOnUiThread {
+                if (ev.audio.isNotEmpty() && firstAudio < 0) { firstAudio = System.currentTimeMillis() - started; stopWaiting() }
+                if (ev.text.isNotEmpty()) { transcript.append(ev.text); binding.status.text = transcript }
+                if (ev.turnComplete) done.complete(true)
+            }
+        }
+        s.onFailure = { reason -> runOnUiThread { liveNote = "مباشر: $reason"; done.complete(firstAudio >= 0) } }
+        val watchdog = Runnable {
+            if (firstAudio < 0 && !done.isCompleted) { liveNote = "مباشر: لا رد خلال 8ث"; done.complete(false) }
+        }
+        handler.postDelayed(watchdog, 8000)
+        if (!s.ask(image, attempt.last().text)) { liveNote = "مباشر: تعذّر الإرسال"; done.complete(false) }
+        val ok = kotlinx.coroutines.withTimeoutOrNull(120_000) { done.await() } ?: (firstAudio >= 0)
+        handler.removeCallbacks(watchdog)
+        stopWaiting()
+        if (!ok) {
+            liveFailures++
+            s.close()
+            return false
+        }
+        liveFailures = 0
+        liveNote = ""
+        val text = transcript.toString().trim()
+        lastAnswer = Spoken(text, text)
+        lastImage = image ?: lastImage
+        turns = attempt + Turn(false, text.ifEmpty { "(جواب صوتي)" })
+        onSuccess(text)
+        liveCurrent?.takeIf { it !== s }?.close()
+        liveCurrent = s
+        if (prefs.getBoolean("diagnostics", true)) {
+            val parts = listOf(prep, "أول صوت ${seconds(firstAudio)}ث (مباشر)", "المجموع ${seconds(System.currentTimeMillis() - started)}ث", LiveProtocol.DEFAULT_MODEL)
+            binding.status.append("\n\n⏱ " + parts.filter { it.isNotEmpty() }.joinToString(" · "))
+        }
+        prepareLive()
+        return true
     }
 
     private fun ready(): Boolean {
@@ -168,7 +256,13 @@ class MainActivity : AppCompatActivity() {
                 val image = withContext(Dispatchers.Default) { Base64.encodeToString(jpeg, Base64.NO_WRAP) }
                 val attempt = listOf(Turn(true, Prompts.userText(mode, spoken, LocalDate.now().toString())))
                 val prep = "التقاط ${seconds(System.currentTimeMillis() - t0)}ث · صورة ${jpeg.size / 1024} ك.ب"
-                send(image, attempt, prep) { raw -> if (mode == Mode.BOARD) addBoardReading(raw) }
+                val keep: (String) -> Unit = { raw -> if (mode == Mode.BOARD && raw.isNotBlank()) addBoardReading(raw) }
+                // نمط الكتاب يبقى على المسار النصي: فيه تُستبدل الآيات بالنص المضمَّن.
+                if (mode != Mode.BOOK && liveEnabled()) {
+                    val live = takeLive()
+                    if (live != null && runLive(live, image, attempt, prep, keep)) return@launch
+                }
+                send(image, attempt, prep, keep)
             } finally {
                 busy = false
             }
@@ -194,6 +288,7 @@ class MainActivity : AppCompatActivity() {
             parts.add("المجموع ${seconds(System.currentTimeMillis() - started)}ث")
             if (trace.model.isNotEmpty()) parts.add(trace.model)
             if (voiceNote.isNotBlank()) parts.add(voiceNote)
+            if (liveNote.isNotEmpty()) parts.add(liveNote)
             return "⏱ " + (parts + trace.notes).joinToString(" · ")
         }
         val display = StringBuilder(); val speech = StringBuilder()
@@ -276,7 +371,12 @@ class MainActivity : AppCompatActivity() {
             onText = { q ->
                 busy = true
                 lifecycleScope.launch {
-                    try { send(image, turns + Turn(true, "سؤال آخر عن الصورة نفسها: $q")) } finally { busy = false }
+                    try {
+                        val attempt = turns + Turn(true, "سؤال آخر عن الصورة نفسها: $q")
+                        // الجلسة المباشرة ما زالت تحمل الصورة؛ وإن انتهت يُعاد السؤال بالمسار النصي.
+                        val live = liveCurrent?.takeIf { it.state == LiveSession.State.READY && liveEnabled() }
+                        if (live == null || !runLive(live, null, attempt, "")) send(image, attempt)
+                    } finally { busy = false }
                 }
             },
             onSilence = { say(getString(R.string.not_heard_follow)) },
@@ -394,6 +494,10 @@ class MainActivity : AppCompatActivity() {
             text = getString(R.string.settings_quran_aloud)
             isChecked = prefs.getBoolean("quranAloud", true)
         }
+        val live = CheckBox(this).apply {
+            text = getString(R.string.settings_live)
+            isChecked = prefs.getBoolean("live", true)
+        }
         val diag = CheckBox(this).apply {
             text = getString(R.string.settings_diagnostics)
             isChecked = prefs.getBoolean("diagnostics", true)
@@ -404,6 +508,7 @@ class MainActivity : AppCompatActivity() {
             addView(label(R.string.settings_key_hint)); addView(key)
             addView(label(R.string.settings_model_hint)); addView(model)
             addView(label(R.string.settings_speed)); addView(speed)
+            addView(live)
             addView(natural)
             addView(label(R.string.settings_voice_hint)); addView(voice)
             addView(aloud)
@@ -423,8 +528,12 @@ class MainActivity : AppCompatActivity() {
                     .putFloat("speed", speeds[speed.selectedItemPosition])
                     .putBoolean("quranAloud", aloud.isChecked)
                     .putBoolean("diagnostics", diag.isChecked)
+                    .putBoolean("live", live.isChecked)
                     .apply()
                 speaker.settingsChanged()
+                liveFailures = 0
+                liveSpare?.close(); liveSpare = null
+                prepareLive()
                 say(getString(R.string.saved))
             }
             .setNegativeButton(R.string.cancel, null)
