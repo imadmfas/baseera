@@ -58,4 +58,51 @@ class VisionClientTest {
         assertTrue(auto.endsWith("شكد هاي الفلوس"))
         assertFalse(Prompts.userText(Mode.READ, "  ", "2026-12-20").contains("طلب المستخدم"))
     }
+
+    @Test
+    fun textOnlyRequestHasNoImage() {
+        val parts = VisionClient.buildRequest(null, listOf(Turn(true, "لخّص")))
+            .getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+        assertEquals(1, parts.length())
+        assertFalse(parts.getJSONObject(0).has("inline_data"))
+    }
+
+    private val verses = mapOf((112 to 1) to "آ1", (112 to 2) to "آ2", (112 to 3) to "آ3", (112 to 4) to "آ4")
+    private fun expand(a: String, aloud: Boolean = true) =
+        QuranTags.expand(a, { s, v -> verses[s to v] }, { if (it == 112) "الإخلاص" else null }, aloud)
+
+    @Test
+    fun quranTagIsReplacedByStoredText() {
+        val r = expand("صفحة مصحف. [[Q 112:1-4]] رقم الصفحة 604.")
+        assertTrue(r.display.contains("سورة الإخلاص، من الآية 1 إلى الآية 4."))
+        assertTrue(r.display.contains("آ1 ۝ آ2 ۝ آ3 ۝ آ4"))
+        assertTrue(r.speech.contains("آ1. آ2. آ3. آ4"))
+        assertTrue(r.display.endsWith("رقم الصفحة 604."))
+        assertFalse(r.display.contains("[["))
+    }
+
+    @Test
+    fun quranTextStaysOnScreenOnlyWhenReadingAloudIsOff() {
+        val r = expand("[[Q 112:2]]", aloud = false)
+        assertTrue(r.display.contains("آ2"))
+        assertFalse(r.speech.contains("آ2"))
+        assertTrue(r.speech.contains("سورة الإخلاص، الآية 2."))
+    }
+
+    @Test
+    fun invalidQuranReferenceNeverInventsText() {
+        for (bad in listOf("[[Q 112:3-9]]", "[[Q 200:1]]", "[[Q 112:4-2]]", "[[Q 112:0]]")) {
+            val r = expand(bad)
+            assertEquals(QuranTags.UNKNOWN, r.display)
+            assertEquals(QuranTags.UNKNOWN, r.speech)
+        }
+        assertEquals("نص عادي", expand("نص عادي").display)
+    }
+
+    @Test
+    fun everyModeHasItsOwnRequestHead() {
+        val heads = Mode.values().map { Prompts.userText(it, null, "2026-12-20").lineSequence().first() }
+        assertEquals(heads.size, heads.toSet().size)
+        assertTrue(BoardPrompt.summary(listOf("أ", "ب")).contains("اللقطة 2"))
+    }
 }

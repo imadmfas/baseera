@@ -48,7 +48,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private var busy = false
     private var torchOn = false
-    private var lastAnswer: String? = null
+    private lateinit var quran: QuranStore
+    private var lastAnswer: Spoken? = null
     private var lastImage: String? = null
     private var turns: List<Turn> = emptyList()
 
@@ -64,13 +65,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         prefs = getSharedPreferences("baseera", MODE_PRIVATE)
         tts = TextToSpeech(this, this)
         shutter.load(MediaActionSound.SHUTTER_CLICK)
+        quran = QuranStore(this)
 
         binding.btnRead.setOnClickListener { captureAndAsk(Mode.READ, null) }
         binding.btnMoney.setOnClickListener { captureAndAsk(Mode.MONEY, null) }
         binding.btnMedicine.setOnClickListener { captureAndAsk(Mode.MEDICINE, null) }
         binding.btnAsk.setOnClickListener { askByVoice() }
         binding.btnFollow.setOnClickListener { followUp() }
-        binding.btnRepeat.setOnClickListener { say(lastAnswer ?: getString(R.string.no_previous)) }
+        binding.btnBoard.setOnClickListener { captureAndAsk(Mode.BOARD, null) }
+        binding.btnBoard.setOnLongClickListener { summarizeLecture(); true }
+        binding.btnBook.setOnClickListener { captureAndAsk(Mode.BOOK, null) }
+        binding.btnPlace.setOnClickListener { captureAndAsk(Mode.PLACE, null) }
+        binding.btnShop.setOnClickListener { captureAndAsk(Mode.SHOP, null) }
+        binding.btnRepeat.setOnClickListener { lastAnswer?.let { say(it) } ?: say(getString(R.string.no_previous)) }
         binding.btnStop.setOnClickListener { tts.stop(); recognizer?.cancel() }
         binding.btnTorch.setOnClickListener { toggleTorch() }
         binding.btnSettings.setOnClickListener { showSettings() }
@@ -106,8 +113,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     /** يعرض النص بخط كبير وينطقه. النصوص الطويلة تُقسم إلى مقاطع يقبلها محرك النطق. */
-    private fun say(text: String) {
-        binding.status.text = text
+    private fun say(text: String) = say(Spoken(text, text))
+
+    private fun say(spoken: Spoken) {
+        binding.status.text = spoken.display
+        val text = spoken.speech
         if (!ttsReady) { pendingSpeech = text; return }
         val limit = TextToSpeech.getMaxSpeechInputLength() - 100
         var mode = TextToSpeech.QUEUE_FLUSH
@@ -151,7 +161,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 shutter.play(MediaActionSound.SHUTTER_CLICK)
                 val image = withContext(Dispatchers.Default) { Base64.encodeToString(jpeg, Base64.NO_WRAP) }
                 val attempt = listOf(Turn(true, Prompts.userText(mode, spoken, LocalDate.now().toString())))
-                send(image, attempt)
+                send(image, attempt) { raw -> if (mode == Mode.BOARD) addBoardReading(raw) }
             } catch (t: Throwable) {
                 say(getString(R.string.error_camera))
             } finally {
@@ -161,14 +171,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     /** يرسل المحادثة ويثبّتها في الذاكرة عند النجاح فقط، حتى لا تبقى أسئلة بلا جواب. */
-    private suspend fun send(image: String, attempt: List<Turn>) {
+    private suspend fun send(image: String?, attempt: List<Turn>, onSuccess: (String) -> Unit = {}) {
         say(getString(R.string.thinking))
         try {
             val answer = withContext(Dispatchers.IO) { VisionClient.ask(apiKey(), model(), image, attempt) }
             lastImage = image
             turns = attempt + Turn(false, answer)
-            lastAnswer = answer
-            say(answer)
+            onSuccess(answer)
+            // الآيات تؤخذ من النص المضمَّن في التطبيق، لا من ناتج النموذج.
+            val spoken = QuranTags.expand(answer, quran::verse, quran::name, prefs.getBoolean("quranAloud", true))
+            lastAnswer = spoken
+            say(spoken)
         } catch (e: VisionException) {
             say(getString(R.string.error_prefix, e.message ?: ""))
         } catch (e: IOException) {
@@ -187,7 +200,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun followUp() {
         if (!ready()) return
         val image = lastImage
-        if (image == null || turns.isEmpty()) { say(getString(R.string.no_image)); return }
+        if (turns.isEmpty()) { say(getString(R.string.no_image)); return }
         listen(
             onText = { q ->
                 busy = true
@@ -197,6 +210,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             },
             onSilence = { say(getString(R.string.not_heard_follow)) },
         )
+    }
+
+    // ---------- المحاضرة ----------
+
+    /** قراءات السبورة تُحفظ نصًا في الهاتف، وتبدأ محاضرة جديدة إذا مضت ست ساعات على آخر لقطة. */
+    private fun boardReadings(): List<String> {
+        if (System.currentTimeMillis() - prefs.getLong("boardAt", 0) > 6 * 3600_000L) return emptyList()
+        val arr = org.json.JSONArray(prefs.getString("board", "[]"))
+        return List(arr.length()) { arr.getString(it) }
+    }
+
+    private fun addBoardReading(text: String) {
+        val arr = org.json.JSONArray(boardReadings() + text)
+        prefs.edit().putString("board", arr.toString()).putLong("boardAt", System.currentTimeMillis()).apply()
+    }
+
+    private fun summarizeLecture() {
+        if (!ready()) return
+        val readings = boardReadings()
+        if (readings.isEmpty()) { say(getString(R.string.no_board)); return }
+        busy = true
+        tts.stop()
+        lifecycleScope.launch {
+            try { send(null, listOf(Turn(true, BoardPrompt.summary(readings)))) } finally { busy = false }
+        }
     }
 
     // ---------- الاستماع ----------
@@ -267,10 +305,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             textDirection = android.view.View.TEXT_DIRECTION_LTR
         }
         val note = TextView(this).apply { text = getString(R.string.settings_note); textSize = 15f }
+        val aloud = android.widget.CheckBox(this).apply {
+            text = getString(R.string.settings_quran_aloud)
+            isChecked = prefs.getBoolean("quranAloud", true)
+        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, 0)
-            addView(key); addView(model); addView(note)
+            addView(key); addView(model); addView(aloud); addView(note)
         }
         AlertDialog.Builder(this)
             .setTitle(R.string.settings_title)
@@ -279,6 +321,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 prefs.edit()
                     .putString("key", key.text.toString().trim())
                     .putString("model", model.text.toString().trim())
+                    .putBoolean("quranAloud", aloud.isChecked)
                     .apply()
                 say(getString(R.string.saved))
             }

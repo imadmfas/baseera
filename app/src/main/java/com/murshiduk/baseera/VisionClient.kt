@@ -21,13 +21,13 @@ object VisionClient {
     const val DEFAULT_MODEL = "gemini-3.6-flash"
     private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
 
-    /** يبني جسم الطلب. الصورة ترافق أول دور للمستخدم فقط. */
-    fun buildRequest(imageBase64: String, turns: List<Turn>): JSONObject {
+    /** يبني جسم الطلب. الصورة ترافق أول دور للمستخدم فقط، وتغيب في الطلبات النصية كتلخيص المحاضرة. */
+    fun buildRequest(imageBase64: String?, turns: List<Turn>): JSONObject {
         require(turns.isNotEmpty() && turns.first().fromUser) { "أول دور يجب أن يكون للمستخدم" }
         val contents = JSONArray()
         turns.forEachIndexed { i, t ->
             val parts = JSONArray()
-            if (i == 0) {
+            if (i == 0 && imageBase64 != null) {
                 parts.put(
                     JSONObject().put(
                         "inline_data",
@@ -70,7 +70,7 @@ object VisionClient {
 
     /** نداء شبكي حاجب؛ يُستدعى من خيط خلفي. */
     @Throws(IOException::class, VisionException::class)
-    fun ask(apiKey: String, model: String, imageBase64: String, turns: List<Turn>): String {
+    fun ask(apiKey: String, model: String, imageBase64: String?, turns: List<Turn>): String {
         val conn = URL("$BASE$model:generateContent").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"

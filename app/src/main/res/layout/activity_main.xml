@@ -11,7 +11,7 @@
         android:id="@+id/preview"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="3"
+        android:layout_weight="2"
         android:importantForAccessibility="no"
         android:contentDescription="@string/preview_desc" />
 
@@ -46,10 +46,28 @@
             android:text="@string/mode_medicine" android:contentDescription="@string/mode_medicine_desc" />
     </LinearLayout>
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/btnBoard" style="@style/MidButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/mode_board" android:contentDescription="@string/mode_board_desc" />
+        <Button android:id="@+id/btnBook" style="@style/MidButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/mode_book" android:contentDescription="@string/mode_book_desc" />
+        <Button android:id="@+id/btnPlace" style="@style/MidButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/mode_place" android:contentDescription="@string/mode_place_desc" />
+        <Button android:id="@+id/btnShop" style="@style/MidButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/mode_shop" android:contentDescription="@string/mode_shop_desc" />
+    </LinearLayout>
+
     <Button android:id="@+id/btnAsk"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_margin="4dp"
-        android:minHeight="96dp"
+        android:minHeight="84dp"
         android:textSize="28sp" android:textStyle="bold"
         android:textColor="@color/on_accent"
         android:background="@drawable/btn_accent"

@@ -9,6 +9,16 @@
     <string name="mode_money_desc">تمييز العملة وعدّ المبلغ</string>
     <string name="mode_medicine">دواء</string>
     <string name="mode_medicine_desc">قراءة اسم الدواء وتركيزه وتاريخ انتهائه</string>
+    <string name="mode_board">سبورة</string>
+    <string name="mode_board_desc">قراءة السبورة. الضغط المطوّل يلخّص المحاضرة.</string>
+    <string name="mode_book">كتاب</string>
+    <string name="mode_book_desc">قراءة صفحة كتاب أو مصحف</string>
+    <string name="mode_place">مكان</string>
+    <string name="mode_place_desc">قراءة لوحات الأبواب واللافتات داخل المبنى</string>
+    <string name="mode_shop">تسوق</string>
+    <string name="mode_shop_desc">تمييز المنتج والسعر واللون</string>
+    <string name="no_board">لا توجد لقطات للسبورة بعد. التقط السبورة أولًا ثم اطلب التلخيص.</string>
+    <string name="settings_quran_aloud">قراءة نص الآيات بالصوت الآلي</string>
     <string name="repeat">أعد</string>
     <string name="repeat_desc">إعادة آخر جواب</string>
     <string name="follow_up">سؤال آخر</string>
@@ -19,7 +29,7 @@
     <string name="stop_desc">إيقاف القراءة</string>
     <string name="settings">إعدادات</string>
     <string name="settings_desc">إعدادات مفتاح الخدمة والنموذج</string>
-    <string name="welcome">أهلًا بك في بصيرة. وجّه الكاميرا ثم اختر: قراءة، عملة، دواء، أو اسأل بصوتك.</string>
+    <string name="welcome">أهلًا بك في بصيرة. وجّه الكاميرا ثم اختر النمط: قراءة، عملة، دواء، سبورة، كتاب، مكان، تسوق، أو اسأل بصوتك.</string>
     <string name="need_key">أدخل مفتاح الخدمة من الإعدادات أولًا.</string>
     <string name="need_camera">التطبيق يحتاج إذن الكاميرا ليعمل.</string>
     <string name="need_mic">السؤال الصوتي يحتاج إذن الميكروفون. تستطيع استعمال أزرار الأنماط دونه.</string>
@@ -27,7 +37,7 @@
     <string name="capturing">جارٍ الالتقاط</string>
     <string name="thinking">لحظة من فضلك</string>
     <string name="no_previous">لا يوجد جواب سابق.</string>
-    <string name="no_image">لا توجد صورة سابقة. التقط صورة أولًا.</string>
+    <string name="no_image">لا يوجد جواب سابق تسأل عنه. التقط صورة أولًا.</string>
     <string name="no_speech_service">خدمة التعرف على الكلام غير متوفرة في هذا الهاتف. استعمل أزرار الأنماط.</string>
     <string name="not_heard">لم أسمع سؤالًا، سأصف ما أمام الكاميرا.</string>
     <string name="not_heard_follow">لم أسمع سؤالك. حاول مرة أخرى.</string>
