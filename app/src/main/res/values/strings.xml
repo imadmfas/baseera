@@ -41,9 +41,11 @@
     <string name="no_speech_service">خدمة التعرف على الكلام غير متوفرة في هذا الهاتف. استعمل أزرار الأنماط.</string>
     <string name="not_heard">لم أسمع سؤالًا، سأصف ما أمام الكاميرا.</string>
     <string name="not_heard_follow">لم أسمع سؤالك. حاول مرة أخرى.</string>
-    <string name="error_network">تعذر الاتصال بالإنترنت. تحقق من الشبكة ثم حاول.</string>
+    <string name="error_network">تعذر الاتصال بخدمة التحليل. حاول مرة أخرى.</string>
     <string name="error_prefix">حدث خطأ: %1$s</string>
-    <string name="error_busy">خدمة التحليل مزدحمة الآن. حاولت عدة مرات دون نتيجة. أعد المحاولة بعد دقيقة.</string>
+    <string name="error_busy">خدمة التحليل مزدحمة الآن. جرّبت أكثر من نموذج دون نتيجة. أعد المحاولة بعد دقيقة.</string>
+    <string name="error_slow">خدمة التحليل لم ترد في الوقت المناسب. جرّبت أكثر من نموذج. أعد المحاولة بعد قليل.</string>
+    <string name="settings_diagnostics">إظهار أزمنة المعالجة على الشاشة</string>
     <string name="error_quota">بلغت حد الاستعمال المسموح للمفتاح. انتظر دقيقة ثم حاول.</string>
     <string name="error_key">مفتاح الخدمة غير صحيح. راجعه في الإعدادات.</string>
     <string name="error_model">اسم النموذج غير موجود. صحّحه في الإعدادات.</string>

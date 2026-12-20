@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         prefs = getSharedPreferences("baseera", MODE_PRIVATE)
         quran = QuranStore(this)
         shutter.load(MediaActionSound.SHUTTER_CLICK)
@@ -102,11 +103,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** رسالة قصيرة من التطبيق: تُعرض وتُنطق بصوت الهاتف فورًا. */
-    private fun say(text: String) {
-        binding.status.text = text
+    /** رسالة قصيرة من التطبيق: تُعرض وتُنطق بصوت الهاتف فورًا. [detail] يُعرض ولا يُنطق. */
+    private fun say(text: String, detail: String = "") {
+        binding.status.text = if (detail.isEmpty()) text else "$text\n\n$detail"
         speaker.system(text)
     }
+
+    // نقرة خافتة متكررة أثناء الانتظار، ليعرف المستخدم أن التطبيق يعمل.
+    private val waitTone by lazy { ToneGenerator(AudioManager.STREAM_MUSIC, 30) }
+    private val waitTick = object : Runnable {
+        override fun run() {
+            waitTone.startTone(ToneGenerator.TONE_PROP_BEEP, 40)
+            handler.postDelayed(this, 1500)
+        }
+    }
+    private fun startWaiting() { handler.removeCallbacks(waitTick); handler.postDelayed(waitTick, 1200) }
+    private fun stopWaiting() = handler.removeCallbacks(waitTick)
+
+    private fun seconds(ms: Long) = "%.1f".format(java.util.Locale.US, ms / 1000.0)
 
     private fun repeatLast() {
         val last = lastAnswer ?: run { say(getString(R.string.no_previous)); return }
@@ -133,13 +147,18 @@ class MainActivity : AppCompatActivity() {
         speaker.stop()
         lifecycleScope.launch {
             try {
-                val jpeg = src.capture(if (mode.needsFineText) 1600 else 1152)
+                val t0 = System.currentTimeMillis()
+                val jpeg = try {
+                    src.capture(if (mode.needsFineText) 1600 else 1152)
+                } catch (t: Throwable) {
+                    say(getString(R.string.error_camera), t.javaClass.simpleName + ": " + (t.message ?: ""))
+                    return@launch
+                }
                 shutter.play(MediaActionSound.SHUTTER_CLICK)
                 val image = withContext(Dispatchers.Default) { Base64.encodeToString(jpeg, Base64.NO_WRAP) }
                 val attempt = listOf(Turn(true, Prompts.userText(mode, spoken, LocalDate.now().toString())))
-                send(image, attempt) { raw -> if (mode == Mode.BOARD) addBoardReading(raw) }
-            } catch (t: Throwable) {
-                say(getString(R.string.error_camera))
+                val prep = "التقاط ${seconds(System.currentTimeMillis() - t0)}ث · صورة ${jpeg.size / 1024} ك.ب"
+                send(image, attempt, prep) { raw -> if (mode == Mode.BOARD) addBoardReading(raw) }
             } finally {
                 busy = false
             }
@@ -150,8 +169,20 @@ class MainActivity : AppCompatActivity() {
      * يرسل المحادثة ويبدأ النطق مع وصول أول جملة، دون انتظار اكتمال الجواب.
      * المحادثة تُثبَّت في الذاكرة عند النجاح فقط، حتى لا تبقى أسئلة بلا جواب.
      */
-    private suspend fun send(image: String?, attempt: List<Turn>, onSuccess: (String) -> Unit = {}) {
+    private suspend fun send(image: String?, attempt: List<Turn>, prep: String = "", onSuccess: (String) -> Unit = {}) {
         binding.status.text = getString(R.string.thinking)
+        startWaiting()
+        val trace = Trace()
+        val started = System.currentTimeMillis()
+        fun diagnostics(): String {
+            if (!prefs.getBoolean("diagnostics", true)) return ""
+            val parts = mutableListOf<String>()
+            if (prep.isNotEmpty()) parts.add(prep)
+            if (trace.firstByteMs >= 0) parts.add("أول رد ${seconds(trace.firstByteMs)}ث")
+            parts.add("المجموع ${seconds(System.currentTimeMillis() - started)}ث")
+            if (trace.model.isNotEmpty()) parts.add(trace.model)
+            return "⏱ " + (parts + trace.notes).joinToString(" · ")
+        }
         val display = StringBuilder(); val speech = StringBuilder()
         val buffer = SentenceBuffer()
         val aloud = prefs.getBoolean("quranAloud", true)
@@ -160,6 +191,7 @@ class MainActivity : AppCompatActivity() {
             for (piece in pieces) {
                 val s = QuranTags.expand(VisionClient.cleanForSpeech(piece), quran::verse, quran::name, aloud)
                 if (s.display.isBlank()) continue
+                stopWaiting()
                 display.append(s.display).append(' '); speech.append(s.speech).append(' ')
                 binding.status.text = display
                 speaker.enqueue(s.speech)
@@ -167,27 +199,42 @@ class MainActivity : AppCompatActivity() {
         }
         try {
             val answer = withContext(Dispatchers.IO) {
-                VisionClient.ask(apiKey(), model(), image, attempt) { delta ->
+                VisionClient.ask(apiKey(), model(), image, attempt, trace) { delta ->
                     runOnUiThread { emit(buffer.add(delta)) }
                 }
             }
             // أحداث البث تُعالج على الخيط الرئيس بالترتيب؛ ما بقي في المخزن يخرج بعدها.
-            handler.post { emit(buffer.flush()); lastAnswer = Spoken(display.toString().trim(), speech.toString().trim()) }
+            handler.post {
+                emit(buffer.flush())
+                lastAnswer = Spoken(display.toString().trim(), speech.toString().trim())
+                diagnostics().let { if (it.isNotEmpty()) binding.status.append("\n\n$it") }
+            }
             lastImage = image
             turns = attempt + Turn(false, answer)
             onSuccess(answer)
         } catch (e: VisionException) {
+            stopWaiting()
             say(
                 when (e.kind) {
                     Failure.OVERLOADED -> getString(R.string.error_busy)
+                    Failure.TIMEOUT -> getString(R.string.error_slow)
                     Failure.QUOTA -> getString(R.string.error_quota)
                     Failure.BAD_KEY -> getString(R.string.error_key)
                     Failure.BAD_MODEL -> getString(R.string.error_model)
                     else -> getString(R.string.error_prefix, e.message ?: "")
-                }
+                },
+                diagnostics()
             )
         } catch (e: IOException) {
-            say(getString(R.string.error_network))
+            stopWaiting()
+            // السبب التقني يُعرض على الشاشة ليُعرف هل هو انقطاع فعلي أم عطل في الاتصال بالخدمة.
+            say(getString(R.string.error_network), listOf(e.javaClass.simpleName + ": " + (e.message ?: ""), diagnostics()).filter { it.isNotEmpty() }.joinToString("\n"))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            stopWaiting()
+            throw e
+        } catch (e: Exception) {
+            stopWaiting()
+            say(getString(R.string.error_prefix, e.javaClass.simpleName), listOf(e.message.orEmpty(), diagnostics()).filter { it.isNotEmpty() }.joinToString("\n"))
         }
     }
 
@@ -324,6 +371,10 @@ class MainActivity : AppCompatActivity() {
             text = getString(R.string.settings_quran_aloud)
             isChecked = prefs.getBoolean("quranAloud", true)
         }
+        val diag = CheckBox(this).apply {
+            text = getString(R.string.settings_diagnostics)
+            isChecked = prefs.getBoolean("diagnostics", true)
+        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, 0)
@@ -333,6 +384,7 @@ class MainActivity : AppCompatActivity() {
             addView(natural)
             addView(label(R.string.settings_voice_hint)); addView(voice)
             addView(aloud)
+            addView(diag)
             addView(label(R.string.settings_note))
         }
         AlertDialog.Builder(this)
@@ -346,6 +398,7 @@ class MainActivity : AppCompatActivity() {
                     .putBoolean("naturalVoice", natural.isChecked)
                     .putFloat("speed", speeds[speed.selectedItemPosition])
                     .putBoolean("quranAloud", aloud.isChecked)
+                    .putBoolean("diagnostics", diag.isChecked)
                     .apply()
                 speaker.settingsChanged()
                 say(getString(R.string.saved))

@@ -118,42 +118,48 @@ class VisionClientTest {
     }
 
     @Test
-    fun retriesWhenBusyThenSucceeds() {
-        val calls = mutableListOf<String>(); val waits = mutableListOf<Long>()
-        val r = VisionClient.withRetry("m", { waits.add(it) }) { model ->
-            calls.add(model)
-            if (calls.size < 3) throw VisionException("busy", Failure.OVERLOADED) else "ok"
+    fun movesToNextModelWhenPrimaryIsBusySlowOrOutOfQuota() {
+        for (kind in listOf(Failure.OVERLOADED, Failure.TIMEOUT, Failure.QUOTA)) {
+            val calls = mutableListOf<String>(); val trace = Trace()
+            val r = VisionClient.tryModels(listOf("a", "b", "c"), trace) { m ->
+                calls.add(m)
+                if (m == "a") throw VisionException("x", kind) else "ok"
+            }
+            assertEquals("ok", r)
+            assertEquals(listOf("a", "b"), calls)
+            assertEquals("b", trace.model)
+            assertEquals(1, trace.notes.size)
         }
-        assertEquals("ok", r)
-        assertEquals(listOf("m", "m", "m"), calls)
-        assertEquals(2, waits.size)
     }
 
     @Test
-    fun fallsBackToSecondModelWhenFirstStaysBusy() {
-        val calls = mutableListOf<String>()
-        val r = VisionClient.withRetry("m", {}) { model ->
-            calls.add(model)
-            if (model == "m") throw VisionException("busy", Failure.OVERLOADED) else "ok"
-        }
-        assertEquals("ok", r)
-        assertEquals(listOf("m", "m", "m", VisionClient.FALLBACK_MODEL), calls)
-    }
-
-    @Test
-    fun reportsBusyWhenFallbackIsUnavailableAndNeverRetriesOtherErrors() {
+    fun primaryErrorIsReportedWhenEveryFallbackFails() {
         val e = assertThrows(VisionException::class.java) {
-            VisionClient.withRetry("m", {}) { model ->
-                if (model == "m") throw VisionException("busy", Failure.OVERLOADED)
-                else throw VisionException("no model", Failure.BAD_MODEL)
+            VisionClient.tryModels(listOf("a", "b", "c")) { m ->
+                if (m == "a") throw VisionException("busy", Failure.OVERLOADED) else throw VisionException("no model", Failure.BAD_MODEL)
             }
         }
         assertEquals(Failure.OVERLOADED, e.kind)
-        var n = 0
-        assertThrows(VisionException::class.java) {
-            VisionClient.withRetry("m", {}) { n++; throw VisionException("key", Failure.BAD_KEY) }
+    }
+
+    @Test
+    fun keyOrModelErrorOnPrimaryStopsAtOnce() {
+        for (kind in listOf(Failure.BAD_KEY, Failure.BAD_MODEL, Failure.OTHER)) {
+            var n = 0
+            val e = assertThrows(VisionException::class.java) {
+                VisionClient.tryModels(listOf("a", "b")) { n++; throw VisionException("x", kind) }
+            }
+            assertEquals(kind, e.kind)
+            assertEquals(1, n)
         }
-        assertEquals(1, n)
+    }
+
+    @Test
+    fun modelOrderStartsWithConfiguredAndHasNoDuplicates() {
+        val order = VisionClient.modelOrder("gemini-3.5-flash")
+        assertEquals("gemini-3.5-flash", order.first())
+        assertEquals(order.size, order.toSet().size)
+        assertTrue(order.containsAll(VisionClient.FALLBACK_MODELS))
     }
 
     @Test
