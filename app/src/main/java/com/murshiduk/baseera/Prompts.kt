@@ -1,7 +1,12 @@
 package com.murshiduk.baseera
 
 /** أنماط العمل. كل نمط يضيف قواعده إلى التوجيه العام. */
-enum class Mode { AUTO, READ, MONEY, MEDICINE, BOARD, BOOK, PLACE, SHOP }
+enum class Mode {
+    AUTO, READ, MONEY, MEDICINE, BOARD, BOOK, PLACE, SHOP;
+
+    /** أنماط النصوص الدقيقة تحتاج صورة أكبر؛ البقية تكفيها صورة أصغر تُرسل وتُحلَّل أسرع. */
+    val needsFineText get() = this == READ || this == MEDICINE || this == BOARD || this == BOOK || this == AUTO
+}
 
 object Prompts {
 

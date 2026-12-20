@@ -155,4 +155,56 @@ class VisionClientTest {
         }
         assertEquals(1, n)
     }
+
+    @Test
+    fun fastThinkingIsOptIn() {
+        val t = listOf(Turn(true, "س"))
+        assertFalse(VisionClient.buildRequest(null, t).getJSONObject("generationConfig").has("thinkingConfig"))
+        assertEquals(
+            "minimal",
+            VisionClient.buildRequest(null, t, true).getJSONObject("generationConfig").getJSONObject("thinkingConfig").getString("thinkingLevel")
+        )
+    }
+
+    @Test
+    fun streamChunksYieldTextAndErrors() {
+        assertEquals("جزء", VisionClient.chunkText("""{"candidates":[{"content":{"parts":[{"text":"جزء"}]}}]}"""))
+        assertEquals("", VisionClient.chunkText("""{"usageMetadata":{}}"""))
+        val e = assertThrows(VisionException::class.java) { VisionClient.chunkText("[" + busy + "]") }
+        assertEquals(Failure.OVERLOADED, e.kind)
+        assertEquals(Failure.BAD_REQUEST, kindOf("""{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Unknown name thinkingConfig"}}"""))
+    }
+
+    @Test
+    fun sentenceBufferEmitsWholeSentencesEarly() {
+        val b = SentenceBuffer(firstMin = 10, laterMin = 30)
+        assertTrue(b.add("هذا دواء باراسيتامول").isEmpty())
+        val first = b.add(" بتركيز 2.5 غرام. ثم ")
+        assertEquals(listOf("هذا دواء باراسيتامول بتركيز 2.5 غرام."), first)
+        assertTrue(b.add("تاريخ").isEmpty())
+        assertEquals(listOf(" ثم تاريخ"), b.flush())
+        assertTrue(b.flush().isEmpty())
+    }
+
+    @Test
+    fun sentenceBufferNeverSplitsQuranTag() {
+        val b = SentenceBuffer(firstMin = 5, laterMin = 5)
+        val out = b.add("صفحة مصحف [[Q 2:255") + b.add("-257]] انتهى. بعده") + b.flush()
+        assertEquals("صفحة مصحف [[Q 2:255-257]] انتهى. بعده", out.joinToString(""))
+        assertTrue(out.none { it.contains("[[") && !it.contains("]]") })
+    }
+
+    @Test
+    fun cloudVoiceRequestAndEvents() {
+        val r = CloudVoice.buildRequest("مرحبا", "m-tts", "Kore")
+        assertTrue(r.getBoolean("stream"))
+        assertEquals("audio", r.getJSONObject("response_format").getString("type"))
+        assertEquals("Kore", r.getJSONObject("generation_config").getJSONArray("speech_config").getJSONObject(0).getString("voice"))
+        val c = r.getJSONArray("input").getJSONObject(0).getJSONArray("content").getJSONObject(0)
+        assertEquals("مرحبا", c.getString("text"))
+        assertEquals("QUJD", CloudVoice.audioOf("""{"event_type":"step.delta","delta":{"type":"audio","data":"QUJD"}}"""))
+        assertEquals(null, CloudVoice.audioOf("""{"event_type":"step.start"}"""))
+        assertThrows(VisionException::class.java) { CloudVoice.audioOf("""{"error":{"message":"no access"}}""") }
+        assertEquals("V0FW", CloudVoice.unaryAudioOf("""{"steps":[{"type":"model_output","content":[{"type":"audio","data":"V0FW"}]}]}"""))
+    }
 }

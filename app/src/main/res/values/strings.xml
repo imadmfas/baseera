@@ -35,7 +35,7 @@
     <string name="need_mic">السؤال الصوتي يحتاج إذن الميكروفون. تستطيع استعمال أزرار الأنماط دونه.</string>
     <string name="listening">تكلم الآن</string>
     <string name="capturing">جارٍ الالتقاط</string>
-    <string name="thinking">لحظة من فضلك</string>
+    <string name="thinking">جارٍ التحليل…</string>
     <string name="no_previous">لا يوجد جواب سابق.</string>
     <string name="no_image">لا يوجد جواب سابق تسأل عنه. التقط صورة أولًا.</string>
     <string name="no_speech_service">خدمة التعرف على الكلام غير متوفرة في هذا الهاتف. استعمل أزرار الأنماط.</string>
@@ -54,6 +54,17 @@
     <string name="settings_key_hint">مفتاح Gemini API</string>
     <string name="settings_model_hint">اسم النموذج</string>
     <string name="settings_note">المفتاح يُحفظ في هذا الهاتف فقط. تحصل عليه مجانًا من aistudio.google.com/apikey. الصور تُرسل إلى خدمة Google للتحليل ولا يحفظها التطبيق.</string>
+    <string name="no_arabic_voice">صوت العربية غير مثبّت في هذا الهاتف. ثبّته من إعدادات «تحويل النص إلى كلام» ثم أعد فتح التطبيق.</string>
+    <string name="voice_fallback">تعذّر الصوت الطبيعي فاستُعمل صوت الهاتف. السبب: %1$s</string>
+    <string name="settings_natural_voice">صوت طبيعي (يحتاج إنترنت)</string>
+    <string name="settings_voice_hint">اسم الصوت الطبيعي</string>
+    <string name="settings_speed">سرعة القراءة</string>
+    <string-array name="speed_names">
+        <item>عادية</item>
+        <item>أسرع قليلًا</item>
+        <item>سريعة</item>
+        <item>سريعة جدًا</item>
+    </string-array>
     <string name="save">حفظ</string>
     <string name="cancel">إلغاء</string>
     <string name="saved">حُفظت الإعدادات.</string>

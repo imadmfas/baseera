@@ -13,11 +13,15 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.util.Base64
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -30,15 +34,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
-import java.util.Locale
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: SharedPreferences
-    private lateinit var tts: TextToSpeech
-    private var ttsReady = false
-    private var pendingSpeech: String? = null
+    private lateinit var speaker: Speaker
+    private lateinit var quran: QuranStore
 
     private var source: PhoneCameraSource? = null
     private var recognizer: SpeechRecognizer? = null
@@ -48,7 +50,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private var busy = false
     private var torchOn = false
-    private lateinit var quran: QuranStore
     private var lastAnswer: Spoken? = null
     private var lastImage: String? = null
     private var turns: List<Turn> = emptyList()
@@ -63,22 +64,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         prefs = getSharedPreferences("baseera", MODE_PRIVATE)
-        tts = TextToSpeech(this, this)
-        shutter.load(MediaActionSound.SHUTTER_CLICK)
         quran = QuranStore(this)
+        shutter.load(MediaActionSound.SHUTTER_CLICK)
+        speaker = Speaker(
+            this, prefs,
+            onReady = { ok -> runOnUiThread { if (ok) say(getString(R.string.welcome)) else binding.status.text = getString(R.string.no_arabic_voice) } },
+            onCloudFailure = { reason -> runOnUiThread { binding.status.append("\n\n" + getString(R.string.voice_fallback, reason)) } },
+        )
 
         binding.btnRead.setOnClickListener { captureAndAsk(Mode.READ, null) }
         binding.btnMoney.setOnClickListener { captureAndAsk(Mode.MONEY, null) }
         binding.btnMedicine.setOnClickListener { captureAndAsk(Mode.MEDICINE, null) }
-        binding.btnAsk.setOnClickListener { askByVoice() }
-        binding.btnFollow.setOnClickListener { followUp() }
         binding.btnBoard.setOnClickListener { captureAndAsk(Mode.BOARD, null) }
         binding.btnBoard.setOnLongClickListener { summarizeLecture(); true }
         binding.btnBook.setOnClickListener { captureAndAsk(Mode.BOOK, null) }
         binding.btnPlace.setOnClickListener { captureAndAsk(Mode.PLACE, null) }
         binding.btnShop.setOnClickListener { captureAndAsk(Mode.SHOP, null) }
-        binding.btnRepeat.setOnClickListener { lastAnswer?.let { say(it) } ?: say(getString(R.string.no_previous)) }
-        binding.btnStop.setOnClickListener { tts.stop(); recognizer?.cancel() }
+        binding.btnAsk.setOnClickListener { askByVoice() }
+        binding.btnFollow.setOnClickListener { followUp() }
+        binding.btnRepeat.setOnClickListener { repeatLast() }
+        binding.btnStop.setOnClickListener { speaker.stop(); recognizer?.cancel() }
         binding.btnTorch.setOnClickListener { toggleTorch() }
         binding.btnSettings.setOnClickListener { showSettings() }
 
@@ -97,46 +102,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    // ---------- النطق ----------
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            val r = tts.setLanguage(Locale("ar"))
-            ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
-        }
-        if (!ttsReady) {
-            binding.status.text = "صوت العربية غير مثبّت في هذا الهاتف. ثبّته من إعدادات «تحويل النص إلى كلام» ثم أعد فتح التطبيق."
-            return
-        }
-        say(pendingSpeech ?: getString(R.string.welcome))
-        pendingSpeech = null
+    /** رسالة قصيرة من التطبيق: تُعرض وتُنطق بصوت الهاتف فورًا. */
+    private fun say(text: String) {
+        binding.status.text = text
+        speaker.system(text)
     }
 
-    /** يعرض النص بخط كبير وينطقه. النصوص الطويلة تُقسم إلى مقاطع يقبلها محرك النطق. */
-    private fun say(text: String) = say(Spoken(text, text))
-
-    private fun say(spoken: Spoken) {
-        binding.status.text = spoken.display
-        val text = spoken.speech
-        if (!ttsReady) { pendingSpeech = text; return }
-        val limit = TextToSpeech.getMaxSpeechInputLength() - 100
-        var mode = TextToSpeech.QUEUE_FLUSH
-        for (chunk in splitForSpeech(text, limit)) {
-            tts.speak(chunk, mode, null, "u${System.nanoTime()}")
-            mode = TextToSpeech.QUEUE_ADD
-        }
-    }
-
-    private fun splitForSpeech(text: String, limit: Int): List<String> {
-        if (text.length <= limit) return listOf(text)
-        val out = mutableListOf<String>()
-        val sb = StringBuilder()
-        for (sentence in text.split(Regex("(?<=[.؟!\\n])"))) {
-            if (sb.length + sentence.length > limit && sb.isNotEmpty()) { out.add(sb.toString()); sb.clear() }
-            if (sentence.length > limit) out.addAll(sentence.chunked(limit)) else sb.append(sentence)
-        }
-        if (sb.isNotEmpty()) out.add(sb.toString())
-        return out
+    private fun repeatLast() {
+        val last = lastAnswer ?: run { say(getString(R.string.no_previous)); return }
+        speaker.stop()
+        binding.status.text = last.display
+        speaker.enqueue(last.speech)
     }
 
     // ---------- الالتقاط والسؤال ----------
@@ -154,10 +130,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (!ready()) return
         val src = source ?: run { say(getString(R.string.need_camera)); return }
         busy = true
-        tts.stop()
+        speaker.stop()
         lifecycleScope.launch {
             try {
-                val jpeg = src.capture()
+                val jpeg = src.capture(if (mode.needsFineText) 1600 else 1152)
                 shutter.play(MediaActionSound.SHUTTER_CLICK)
                 val image = withContext(Dispatchers.Default) { Base64.encodeToString(jpeg, Base64.NO_WRAP) }
                 val attempt = listOf(Turn(true, Prompts.userText(mode, spoken, LocalDate.now().toString())))
@@ -170,18 +146,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    /** يرسل المحادثة ويثبّتها في الذاكرة عند النجاح فقط، حتى لا تبقى أسئلة بلا جواب. */
+    /**
+     * يرسل المحادثة ويبدأ النطق مع وصول أول جملة، دون انتظار اكتمال الجواب.
+     * المحادثة تُثبَّت في الذاكرة عند النجاح فقط، حتى لا تبقى أسئلة بلا جواب.
+     */
     private suspend fun send(image: String?, attempt: List<Turn>, onSuccess: (String) -> Unit = {}) {
-        say(getString(R.string.thinking))
+        binding.status.text = getString(R.string.thinking)
+        val display = StringBuilder(); val speech = StringBuilder()
+        val buffer = SentenceBuffer()
+        val aloud = prefs.getBoolean("quranAloud", true)
+        // الآيات تؤخذ من النص المضمَّن في التطبيق، لا من ناتج النموذج.
+        fun emit(pieces: List<String>) {
+            for (piece in pieces) {
+                val s = QuranTags.expand(VisionClient.cleanForSpeech(piece), quran::verse, quran::name, aloud)
+                if (s.display.isBlank()) continue
+                display.append(s.display).append(' '); speech.append(s.speech).append(' ')
+                binding.status.text = display
+                speaker.enqueue(s.speech)
+            }
+        }
         try {
-            val answer = withContext(Dispatchers.IO) { VisionClient.ask(apiKey(), model(), image, attempt) }
+            val answer = withContext(Dispatchers.IO) {
+                VisionClient.ask(apiKey(), model(), image, attempt) { delta ->
+                    runOnUiThread { emit(buffer.add(delta)) }
+                }
+            }
+            // أحداث البث تُعالج على الخيط الرئيس بالترتيب؛ ما بقي في المخزن يخرج بعدها.
+            handler.post { emit(buffer.flush()); lastAnswer = Spoken(display.toString().trim(), speech.toString().trim()) }
             lastImage = image
             turns = attempt + Turn(false, answer)
             onSuccess(answer)
-            // الآيات تؤخذ من النص المضمَّن في التطبيق، لا من ناتج النموذج.
-            val spoken = QuranTags.expand(answer, quran::verse, quran::name, prefs.getBoolean("quranAloud", true))
-            lastAnswer = spoken
-            say(spoken)
         } catch (e: VisionException) {
             say(
                 when (e.kind) {
@@ -189,7 +183,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     Failure.QUOTA -> getString(R.string.error_quota)
                     Failure.BAD_KEY -> getString(R.string.error_key)
                     Failure.BAD_MODEL -> getString(R.string.error_model)
-                    Failure.OTHER -> getString(R.string.error_prefix, e.message ?: "")
+                    else -> getString(R.string.error_prefix, e.message ?: "")
                 }
             )
         } catch (e: IOException) {
@@ -201,14 +195,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (!ready()) return
         listen(
             onText = { captureAndAsk(Mode.AUTO, it) },
-            onSilence = { say(getString(R.string.not_heard)); handler.postDelayed({ captureAndAsk(Mode.AUTO, null) }, 2500) },
+            onSilence = { captureAndAsk(Mode.AUTO, null) },
         )
     }
 
     private fun followUp() {
         if (!ready()) return
-        val image = lastImage
         if (turns.isEmpty()) { say(getString(R.string.no_image)); return }
+        val image = lastImage
         listen(
             onText = { q ->
                 busy = true
@@ -239,7 +233,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val readings = boardReadings()
         if (readings.isEmpty()) { say(getString(R.string.no_board)); return }
         busy = true
-        tts.stop()
+        speaker.stop()
         lifecycleScope.launch {
             try { send(null, listOf(Turn(true, BoardPrompt.summary(readings)))) } finally { busy = false }
         }
@@ -254,7 +248,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { say(getString(R.string.no_speech_service)); return }
-        tts.stop()
+        speaker.stop()
         binding.status.text = getString(R.string.listening)
         val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { recognizer = it }
         rec.setRecognitionListener(object : RecognitionListener {
@@ -297,40 +291,63 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private val speeds = floatArrayOf(1.0f, 1.2f, 1.4f, 1.7f)
+
     private fun showSettings() {
-        tts.stop()
+        speaker.stop()
         val pad = (16 * resources.displayMetrics.density).toInt()
-        val key = EditText(this).apply {
-            hint = getString(R.string.settings_key_hint)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(apiKey())
-            textDirection = android.view.View.TEXT_DIRECTION_LTR
+        fun field(hintRes: Int, value: String, password: Boolean = false) = EditText(this).apply {
+            hint = getString(hintRes)
+            inputType = InputType.TYPE_CLASS_TEXT or
+                (if (password) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            setText(value)
+            textDirection = View.TEXT_DIRECTION_LTR
         }
-        val model = EditText(this).apply {
-            hint = getString(R.string.settings_model_hint)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setText(model())
-            textDirection = android.view.View.TEXT_DIRECTION_LTR
+        fun label(res: Int) = TextView(this).apply { text = getString(res); textSize = 15f; setPadding(0, pad / 2, 0, 0) }
+        val key = field(R.string.settings_key_hint, apiKey(), password = true)
+        val model = field(R.string.settings_model_hint, model())
+        val natural = CheckBox(this).apply {
+            text = getString(R.string.settings_natural_voice)
+            isChecked = prefs.getBoolean("naturalVoice", true)
         }
-        val note = TextView(this).apply { text = getString(R.string.settings_note); textSize = 15f }
-        val aloud = android.widget.CheckBox(this).apply {
+        val voice = field(R.string.settings_voice_hint, prefs.getString("voice", "").orEmpty().ifEmpty { CloudVoice.DEFAULT_VOICE })
+        val speed = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                resources.getStringArray(R.array.speed_names)
+            )
+            val current = prefs.getFloat("speed", 1.2f)
+            setSelection(speeds.indices.minByOrNull { kotlin.math.abs(speeds[it] - current) } ?: 1)
+            contentDescription = getString(R.string.settings_speed)
+        }
+        val aloud = CheckBox(this).apply {
             text = getString(R.string.settings_quran_aloud)
             isChecked = prefs.getBoolean("quranAloud", true)
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, 0)
-            addView(key); addView(model); addView(aloud); addView(note)
+            addView(label(R.string.settings_key_hint)); addView(key)
+            addView(label(R.string.settings_model_hint)); addView(model)
+            addView(label(R.string.settings_speed)); addView(speed)
+            addView(natural)
+            addView(label(R.string.settings_voice_hint)); addView(voice)
+            addView(aloud)
+            addView(label(R.string.settings_note))
         }
         AlertDialog.Builder(this)
             .setTitle(R.string.settings_title)
-            .setView(box)
+            .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton(R.string.save) { _, _ ->
                 prefs.edit()
                     .putString("key", key.text.toString().trim())
                     .putString("model", model.text.toString().trim())
+                    .putString("voice", voice.text.toString().trim())
+                    .putBoolean("naturalVoice", natural.isChecked)
+                    .putFloat("speed", speeds[speed.selectedItemPosition])
                     .putBoolean("quranAloud", aloud.isChecked)
                     .apply()
+                speaker.settingsChanged()
                 say(getString(R.string.saved))
             }
             .setNegativeButton(R.string.cancel, null)
@@ -340,7 +357,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
-        tts.shutdown()
+        speaker.shutdown()
         shutter.release()
         super.onDestroy()
     }

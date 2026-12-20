@@ -24,7 +24,7 @@ import kotlin.coroutines.resumeWithException
  */
 interface ImageSource {
     /** يلتقط صورة عند الطلب ويعيدها JPEG مصغّرة وجاهزة للإرسال. */
-    suspend fun capture(): ByteArray
+    suspend fun capture(maxSide: Int = 1600): ByteArray
     fun setTorch(on: Boolean): Boolean
 }
 
@@ -45,7 +45,7 @@ class PhoneCameraSource(
                 val provider = future.get()
                 val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                 val capture = ImageCapture.Builder()
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .build()
                 provider.unbindAll()
                 camera = provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
@@ -63,7 +63,7 @@ class PhoneCameraSource(
         return true
     }
 
-    override suspend fun capture(): ByteArray = suspendCancellableCoroutine { cont ->
+    override suspend fun capture(maxSide: Int): ByteArray = suspendCancellableCoroutine { cont ->
         val capture = imageCapture
         if (capture == null) {
             cont.resumeWithException(IllegalStateException("الكاميرا غير جاهزة"))
@@ -76,7 +76,7 @@ class PhoneCameraSource(
                     val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
                     val rotation = image.imageInfo.rotationDegrees
                     image.close()
-                    cont.resume(ImagePrep.prepare(bytes, rotation))
+                    cont.resume(ImagePrep.prepare(bytes, rotation, maxSide))
                 } catch (t: Throwable) {
                     image.close()
                     cont.resumeWithException(t)
@@ -91,19 +91,18 @@ class PhoneCameraSource(
 }
 
 object ImagePrep {
-    private const val MAX_SIDE = 1600
-    private const val QUALITY = 85
+    private const val QUALITY = 80
 
     /** يدوّر الصورة حسب اتجاه الهاتف ويصغّرها حتى يسرع الإرسال وتبقى النصوص مقروءة. */
-    fun prepare(jpeg: ByteArray, rotationDegrees: Int): ByteArray {
+    fun prepare(jpeg: ByteArray, rotationDegrees: Int, maxSide: Int): ByteArray {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_SIDE) sample *= 2
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts)
             ?: throw IllegalStateException("تعذر قراءة الصورة")
-        val scale = minOf(1f, MAX_SIDE.toFloat() / maxOf(decoded.width, decoded.height))
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
         val m = Matrix().apply {
             postScale(scale, scale)
             if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
