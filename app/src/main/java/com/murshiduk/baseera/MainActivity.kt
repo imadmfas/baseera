@@ -132,7 +132,17 @@ class MainActivity : AppCompatActivity() {
     // ---------- الالتقاط والسؤال ----------
 
     private fun apiKey() = prefs.getString("key", "").orEmpty().trim()
-    private fun model() = prefs.getString("model", "").orEmpty().trim().ifEmpty { VisionClient.DEFAULT_MODEL }
+    private fun model(): String {
+        val saved = prefs.getString("model", "").orEmpty().trim()
+        // الاسم الافتراضي القديم حُفظ تلقائيًا مع أول حفظ للإعدادات؛ لا يُعدّ اختيارًا من المستخدم.
+        val chosen = saved.isNotEmpty() && (saved != VisionClient.OLD_DEFAULT_MODEL || prefs.getBoolean("modelPinned", false))
+        return if (chosen) saved else VisionClient.DEFAULT_MODEL
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Thread { VisionClient.prewarm() }.start()
+    }
 
     private fun ready(): Boolean {
         if (busy) return false
@@ -174,6 +184,8 @@ class MainActivity : AppCompatActivity() {
         startWaiting()
         val trace = Trace()
         val started = System.currentTimeMillis()
+        var voiceNote = ""
+        var diagnosticsShown = false
         fun diagnostics(): String {
             if (!prefs.getBoolean("diagnostics", true)) return ""
             val parts = mutableListOf<String>()
@@ -181,6 +193,7 @@ class MainActivity : AppCompatActivity() {
             if (trace.firstByteMs >= 0) parts.add("أول رد ${seconds(trace.firstByteMs)}ث")
             parts.add("المجموع ${seconds(System.currentTimeMillis() - started)}ث")
             if (trace.model.isNotEmpty()) parts.add(trace.model)
+            if (voiceNote.isNotBlank()) parts.add(voiceNote)
             return "⏱ " + (parts + trace.notes).joinToString(" · ")
         }
         val display = StringBuilder(); val speech = StringBuilder()
@@ -194,7 +207,15 @@ class MainActivity : AppCompatActivity() {
                 stopWaiting()
                 display.append(s.display).append(' '); speech.append(s.speech).append(' ')
                 binding.status.text = display
-                speaker.enqueue(s.speech)
+                val first = voiceNote.isEmpty()
+                speaker.enqueue(s.speech, if (!first) null else { natural ->
+                    val note = "أول صوت ${seconds(System.currentTimeMillis() - started)}ث (${if (natural) "طبيعي" else "الهاتف"})"
+                    runOnUiThread {
+                        voiceNote = note
+                        if (diagnosticsShown && prefs.getBoolean("diagnostics", true)) binding.status.append(" · $note")
+                    }
+                })
+                if (first) voiceNote = " "
             }
         }
         try {
@@ -208,6 +229,7 @@ class MainActivity : AppCompatActivity() {
                 emit(buffer.flush())
                 lastAnswer = Spoken(display.toString().trim(), speech.toString().trim())
                 diagnostics().let { if (it.isNotEmpty()) binding.status.append("\n\n$it") }
+                diagnosticsShown = true
             }
             lastImage = image
             turns = attempt + Turn(false, answer)
@@ -352,7 +374,8 @@ class MainActivity : AppCompatActivity() {
         }
         fun label(res: Int) = TextView(this).apply { text = getString(res); textSize = 15f; setPadding(0, pad / 2, 0, 0) }
         val key = field(R.string.settings_key_hint, apiKey(), password = true)
-        val model = field(R.string.settings_model_hint, model())
+        val shownModel = model()
+        val model = field(R.string.settings_model_hint, shownModel)
         val natural = CheckBox(this).apply {
             text = getString(R.string.settings_natural_voice)
             isChecked = prefs.getBoolean("naturalVoice", true)
@@ -394,6 +417,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit()
                     .putString("key", key.text.toString().trim())
                     .putString("model", model.text.toString().trim())
+                    .putBoolean("modelPinned", prefs.getBoolean("modelPinned", false) || model.text.toString().trim() != shownModel)
                     .putString("voice", voice.text.toString().trim())
                     .putBoolean("naturalVoice", natural.isChecked)
                     .putFloat("speed", speeds[speed.selectedItemPosition])

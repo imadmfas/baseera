@@ -30,9 +30,11 @@ class Trace {
  */
 object VisionClient {
 
-    const val DEFAULT_MODEL = "gemini-3.6-flash"
+    /** النموذج الخفيف هو الأساسي: أجاب في التجربة الميدانية خلال ثوانٍ حين كان الأكبر مزدحمًا. */
+    const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    const val OLD_DEFAULT_MODEL = "gemini-3.6-flash"
     /** نماذج بديلة تُجرَّب بالترتيب إذا ازدحم النموذج الأساسي أو تأخر. */
-    val FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.5-flash")
+    val FALLBACK_MODELS = listOf("gemini-3.6-flash", "gemini-3.5-flash")
     private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
     private const val CONNECT_TIMEOUT_MS = 8000
     /** أقصى انتظار لأول رد ولكل فجوة بين أجزاء البث؛ بعده يُجرَّب النموذج التالي. */
@@ -135,6 +137,17 @@ object VisionClient {
             }
         }
         throw first ?: VisionException("لا يوجد نموذج لتجربته")
+    }
+
+    /** يفتح الاتصال بالخدمة مسبقًا، فيُعفى أول طلب من زمن المصافحة. يُستدعى من خيط خلفي. */
+    fun prewarm() {
+        try {
+            val conn = URL(BASE).openConnection() as HttpURLConnection
+            conn.connectTimeout = 5000; conn.readTimeout = 5000
+            conn.responseCode
+            (conn.errorStream ?: conn.inputStream)?.use { it.readBytes() }
+        } catch (_: Exception) {
+        }
     }
 
     /** يزيل رموز التنسيق التي يقرؤها محرك النطق حرفيًا. */

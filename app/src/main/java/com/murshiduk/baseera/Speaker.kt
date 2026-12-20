@@ -67,14 +67,14 @@ class Speaker(
     }
 
     /** يضيف مقطعًا إلى طابور النطق بالترتيب. */
-    fun enqueue(text: String) {
+    fun enqueue(text: String, onStart: ((natural: Boolean) -> Unit)? = null) {
         if (text.isBlank()) return
         val mine = epoch
         worker.execute {
             if (mine != epoch) return@execute
             if (useCloud()) {
                 try {
-                    playCloud(text, mine)
+                    playCloud(text, mine) { onStart?.invoke(true) }
                     return@execute
                 } catch (e: Exception) {
                     if (mine != epoch) return@execute
@@ -82,7 +82,7 @@ class Speaker(
                     onCloudFailure(e.message ?: e.javaClass.simpleName)
                 }
             }
-            if (mine == epoch) phone(text, TextToSpeech.QUEUE_ADD)
+            if (mine == epoch) { phone(text, TextToSpeech.QUEUE_ADD); onStart?.invoke(false) }
         }
     }
 
@@ -135,7 +135,7 @@ class Speaker(
         return t
     }
 
-    private fun playCloud(text: String, mine: Int) {
+    private fun playCloud(text: String, mine: Int, onFirstAudio: () -> Unit) {
         val model = prefs.getString("ttsModel", "").orEmpty().trim().ifEmpty { CloudVoice.DEFAULT_MODEL }
         val conn = URL(CloudVoice.URL).openConnection() as HttpURLConnection
         connection = conn
@@ -164,6 +164,7 @@ class Speaker(
                     var pcm = Base64.decode(b64, Base64.DEFAULT)
                     carry?.let { pcm = byteArrayOf(it) + pcm; carry = null }
                     if (pcm.size % 2 == 1) { carry = pcm.last(); pcm = pcm.copyOf(pcm.size - 1) }
+                    if (!played) onFirstAudio()
                     write(pcm, 0, mine); played = true
                 }
             }
@@ -171,6 +172,7 @@ class Speaker(
                 // الخدمة ردّت دون بثّ: ملف WAV كامل بترويسة من 44 بايتًا.
                 val wav = CloudVoice.unaryAudioOf(other.toString())?.let { Base64.decode(it, Base64.DEFAULT) }
                     ?: throw VisionException("لم يصل صوت من الخدمة")
+                onFirstAudio()
                 write(wav, if (wav.size > 44) 44 else 0, mine)
             }
         } finally {
