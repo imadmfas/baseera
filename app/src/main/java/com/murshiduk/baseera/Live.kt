@@ -33,6 +33,8 @@ object LiveProtocol {
                 "generationConfig",
                 JSONObject()
                     .put("responseModalities", JSONArray().put("AUDIO"))
+                    // أعلى دقة للصورة، حتى لا تُصغَّر اللقطة إلى حد يضيع معه التفصيل.
+                    .put("mediaResolution", "MEDIA_RESOLUTION_HIGH")
                     .put(
                         "speechConfig",
                         JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))

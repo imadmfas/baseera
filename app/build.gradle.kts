@@ -11,8 +11,8 @@ android {
         applicationId = "com.murshiduk.baseera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.0"
+        versionCode = 8
+        versionName = "0.4.1"
     }
     buildTypes {
         release { isMinifyEnabled = false }

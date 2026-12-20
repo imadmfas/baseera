@@ -4,7 +4,7 @@ package com.murshiduk.baseera
 enum class Mode {
     AUTO, READ, MONEY, MEDICINE, BOARD, BOOK, PLACE, SHOP;
 
-    /** أنماط النصوص الدقيقة تحتاج صورة أكبر؛ البقية تكفيها صورة أصغر تُرسل وتُحلَّل أسرع. */
+    /** أنماط النصوص الدقيقة تحتاج صورة أكبر والمسار النصي الدقيق؛ البقية تكفيها صورة أصغر ويصلح لها الوضع المباشر. */
     val needsFineText get() = this == READ || this == MEDICINE || this == BOARD || this == BOOK || this == AUTO
 }
 

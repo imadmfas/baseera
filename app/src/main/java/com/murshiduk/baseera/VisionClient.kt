@@ -19,6 +19,8 @@ class VisionException(message: String, val kind: Failure = Failure.OTHER) : Exce
 class Trace {
     val notes = mutableListOf<String>()
     var model: String = ""
+    /** زمن إرسال الطلب والصورة في آخر محاولة. */
+    var uploadMs: Long = -1
     var firstByteMs: Long = -1
     var totalMs: Long = -1
 }
@@ -185,12 +187,12 @@ object VisionClient {
         val answer = tryModels(order, trace) { m ->
             try {
                 try {
-                    askOnce(apiKey, m, imageBase64, turns, m !in noFastThinking, guarded)
+                    askOnce(apiKey, m, imageBase64, turns, m !in noFastThinking, guarded, trace)
                 } catch (e: VisionException) {
                     if (e.kind != Failure.BAD_REQUEST || m in noFastThinking || emitted) throw e
                     noFastThinking.add(m)
                     trace?.notes?.add("$m: بلا إعداد التفكير")
-                    askOnce(apiKey, m, imageBase64, turns, false, guarded)
+                    askOnce(apiKey, m, imageBase64, turns, false, guarded, trace)
                 }
             } catch (e: SocketTimeoutException) {
                 // بعد بدء النطق لا يُنتقل إلى نموذج آخر، حتى لا يتكرر الكلام.
@@ -207,8 +209,9 @@ object VisionClient {
 
     private fun askOnce(
         apiKey: String, model: String, imageBase64: String?, turns: List<Turn>,
-        fastThinking: Boolean, onDelta: (String) -> Unit,
+        fastThinking: Boolean, onDelta: (String) -> Unit, trace: Trace? = null,
     ): String {
+        val t0 = System.currentTimeMillis()
         val conn = URL("$BASE$model:streamGenerateContent?alt=sse").openConnection() as HttpURLConnection
         try {
             val payload = buildRequest(imageBase64, turns, fastThinking).toString().toByteArray(Charsets.UTF_8)
@@ -223,6 +226,7 @@ object VisionClient {
             conn.setRequestProperty("Accept-Encoding", "identity")
             conn.setRequestProperty("x-goog-api-key", apiKey)
             conn.outputStream.use { it.write(payload) }
+            trace?.uploadMs = System.currentTimeMillis() - t0
             val code = conn.responseCode
             if (code !in 200..299) {
                 val body = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()

@@ -257,8 +257,9 @@ class MainActivity : AppCompatActivity() {
                 val attempt = listOf(Turn(true, Prompts.userText(mode, spoken, LocalDate.now().toString())))
                 val prep = "التقاط ${seconds(System.currentTimeMillis() - t0)}ث · صورة ${jpeg.size / 1024} ك.ب"
                 val keep: (String) -> Unit = { raw -> if (mode == Mode.BOARD && raw.isNotBlank()) addBoardReading(raw) }
-                // نمط الكتاب يبقى على المسار النصي: فيه تُستبدل الآيات بالنص المضمَّن.
-                if (mode != Mode.BOOK && liveEnabled()) {
+                // الوضع المباشر يصغّر الصورة فلا يقرأ الكتابة الدقيقة (جُرّب على علبة دواء ففشل).
+                // لذلك تبقى أنماط القراءة على المسار النصي الدقيق، ويُستعمل المباشر لما لا يحتاج حروفًا صغيرة.
+                if (!mode.needsFineText && liveEnabled()) {
                     val live = takeLive()
                     if (live != null && runLive(live, image, attempt, prep, keep)) return@launch
                 }
@@ -284,6 +285,7 @@ class MainActivity : AppCompatActivity() {
             if (!prefs.getBoolean("diagnostics", true)) return ""
             val parts = mutableListOf<String>()
             if (prep.isNotEmpty()) parts.add(prep)
+            if (trace.uploadMs >= 0) parts.add("رفع ${seconds(trace.uploadMs)}ث")
             if (trace.firstByteMs >= 0) parts.add("أول رد ${seconds(trace.firstByteMs)}ث")
             parts.add("المجموع ${seconds(System.currentTimeMillis() - started)}ث")
             if (trace.model.isNotEmpty()) parts.add(trace.model)

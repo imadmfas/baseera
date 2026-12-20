@@ -58,7 +58,7 @@
     <string name="settings_note">المفتاح يُحفظ في هذا الهاتف فقط. تحصل عليه مجانًا من aistudio.google.com/apikey. الصور تُرسل إلى خدمة Google للتحليل ولا يحفظها التطبيق.</string>
     <string name="no_arabic_voice">صوت العربية غير مثبّت في هذا الهاتف. ثبّته من إعدادات «تحويل النص إلى كلام» ثم أعد فتح التطبيق.</string>
     <string name="voice_fallback">تعذّر الصوت الطبيعي فاستُعمل صوت الهاتف. السبب: %1$s</string>
-    <string name="settings_live">الوضع المباشر (أسرع، صوت فوري)</string>
+    <string name="settings_live">الوضع المباشر للعملة والمكان والتسوق</string>
     <string name="settings_natural_voice">صوت طبيعي (يحتاج إنترنت)</string>
     <string name="settings_voice_hint">اسم الصوت الطبيعي</string>
     <string name="settings_speed">سرعة القراءة</string>
