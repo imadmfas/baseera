@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:fitsSystemWindows="true"
+    android:padding="6dp"
+    android:background="@color/bg">
+
+    <androidx.camera.view.PreviewView
+        android:id="@+id/preview"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="3"
+        android:importantForAccessibility="no"
+        android:contentDescription="@string/preview_desc" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="2"
+        android:layout_marginTop="4dp">
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="8dp"
+            android:textColor="@color/fg"
+            android:textSize="22sp"
+            android:lineSpacingMultiplier="1.2"
+            android:textIsSelectable="true" />
+    </ScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/btnRead" style="@style/BigButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/mode_read" android:contentDescription="@string/mode_read_desc" />
+        <Button android:id="@+id/btnMoney" style="@style/BigButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/mode_money" android:contentDescription="@string/mode_money_desc" />
+        <Button android:id="@+id/btnMedicine" style="@style/BigButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/mode_medicine" android:contentDescription="@string/mode_medicine_desc" />
+    </LinearLayout>
+
+    <Button android:id="@+id/btnAsk"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_margin="4dp"
+        android:minHeight="96dp"
+        android:textSize="28sp" android:textStyle="bold"
+        android:textColor="@color/on_accent"
+        android:background="@drawable/btn_accent"
+        android:text="@string/ask" android:contentDescription="@string/ask_desc" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/btnRepeat" style="@style/SmallButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/repeat" android:contentDescription="@string/repeat_desc" />
+        <Button android:id="@+id/btnFollow" style="@style/SmallButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.3"
+            android:text="@string/follow_up" android:contentDescription="@string/follow_up_desc" />
+        <Button android:id="@+id/btnStop" style="@style/SmallButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/stop" android:contentDescription="@string/stop_desc" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/btnTorch" style="@style/SmallButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/torch" android:contentDescription="@string/torch_desc" />
+        <Button android:id="@+id/btnSettings" style="@style/SmallButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/settings" android:contentDescription="@string/settings_desc" />
+    </LinearLayout>
+</LinearLayout>

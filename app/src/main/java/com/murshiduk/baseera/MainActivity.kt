@@ -1,0 +1,296 @@
+package com.murshiduk.baseera
+
+import android.Manifest
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.MediaActionSound
+import android.media.ToneGenerator
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.text.InputType
+import android.util.Base64
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.murshiduk.baseera.databinding.ActivityMainBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.time.LocalDate
+import java.util.Locale
+
+class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var prefs: SharedPreferences
+    private lateinit var tts: TextToSpeech
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
+
+    private var source: PhoneCameraSource? = null
+    private var recognizer: SpeechRecognizer? = null
+    private val shutter = MediaActionSound()
+    private val tone by lazy { ToneGenerator(AudioManager.STREAM_MUSIC, 80) }
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var busy = false
+    private var torchOn = false
+    private var lastAnswer: String? = null
+    private var lastImage: String? = null
+    private var turns: List<Turn> = emptyList()
+
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result[Manifest.permission.CAMERA] == true || has(Manifest.permission.CAMERA)) startCamera()
+        else say(getString(R.string.need_camera))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        prefs = getSharedPreferences("baseera", MODE_PRIVATE)
+        tts = TextToSpeech(this, this)
+        shutter.load(MediaActionSound.SHUTTER_CLICK)
+
+        binding.btnRead.setOnClickListener { captureAndAsk(Mode.READ, null) }
+        binding.btnMoney.setOnClickListener { captureAndAsk(Mode.MONEY, null) }
+        binding.btnMedicine.setOnClickListener { captureAndAsk(Mode.MEDICINE, null) }
+        binding.btnAsk.setOnClickListener { askByVoice() }
+        binding.btnFollow.setOnClickListener { followUp() }
+        binding.btnRepeat.setOnClickListener { say(lastAnswer ?: getString(R.string.no_previous)) }
+        binding.btnStop.setOnClickListener { tts.stop(); recognizer?.cancel() }
+        binding.btnTorch.setOnClickListener { toggleTorch() }
+        binding.btnSettings.setOnClickListener { showSettings() }
+
+        if (has(Manifest.permission.CAMERA)) startCamera()
+        val missing = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot { has(it) }
+        if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
+    }
+
+    private fun has(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun startCamera() {
+        if (source != null) return
+        source = PhoneCameraSource(this, this, binding.preview).also { s ->
+            s.start { say(getString(R.string.error_camera)) }
+        }
+    }
+
+    // ---------- النطق ----------
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val r = tts.setLanguage(Locale("ar"))
+            ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+        }
+        if (!ttsReady) {
+            binding.status.text = "صوت العربية غير مثبّت في هذا الهاتف. ثبّته من إعدادات «تحويل النص إلى كلام» ثم أعد فتح التطبيق."
+            return
+        }
+        say(pendingSpeech ?: getString(R.string.welcome))
+        pendingSpeech = null
+    }
+
+    /** يعرض النص بخط كبير وينطقه. النصوص الطويلة تُقسم إلى مقاطع يقبلها محرك النطق. */
+    private fun say(text: String) {
+        binding.status.text = text
+        if (!ttsReady) { pendingSpeech = text; return }
+        val limit = TextToSpeech.getMaxSpeechInputLength() - 100
+        var mode = TextToSpeech.QUEUE_FLUSH
+        for (chunk in splitForSpeech(text, limit)) {
+            tts.speak(chunk, mode, null, "u${System.nanoTime()}")
+            mode = TextToSpeech.QUEUE_ADD
+        }
+    }
+
+    private fun splitForSpeech(text: String, limit: Int): List<String> {
+        if (text.length <= limit) return listOf(text)
+        val out = mutableListOf<String>()
+        val sb = StringBuilder()
+        for (sentence in text.split(Regex("(?<=[.؟!\\n])"))) {
+            if (sb.length + sentence.length > limit && sb.isNotEmpty()) { out.add(sb.toString()); sb.clear() }
+            if (sentence.length > limit) out.addAll(sentence.chunked(limit)) else sb.append(sentence)
+        }
+        if (sb.isNotEmpty()) out.add(sb.toString())
+        return out
+    }
+
+    // ---------- الالتقاط والسؤال ----------
+
+    private fun apiKey() = prefs.getString("key", "").orEmpty().trim()
+    private fun model() = prefs.getString("model", "").orEmpty().trim().ifEmpty { VisionClient.DEFAULT_MODEL }
+
+    private fun ready(): Boolean {
+        if (busy) return false
+        if (apiKey().isEmpty()) { say(getString(R.string.need_key)); return false }
+        return true
+    }
+
+    private fun captureAndAsk(mode: Mode, spoken: String?) {
+        if (!ready()) return
+        val src = source ?: run { say(getString(R.string.need_camera)); return }
+        busy = true
+        tts.stop()
+        lifecycleScope.launch {
+            try {
+                val jpeg = src.capture()
+                shutter.play(MediaActionSound.SHUTTER_CLICK)
+                val image = withContext(Dispatchers.Default) { Base64.encodeToString(jpeg, Base64.NO_WRAP) }
+                val attempt = listOf(Turn(true, Prompts.userText(mode, spoken, LocalDate.now().toString())))
+                send(image, attempt)
+            } catch (t: Throwable) {
+                say(getString(R.string.error_camera))
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** يرسل المحادثة ويثبّتها في الذاكرة عند النجاح فقط، حتى لا تبقى أسئلة بلا جواب. */
+    private suspend fun send(image: String, attempt: List<Turn>) {
+        say(getString(R.string.thinking))
+        try {
+            val answer = withContext(Dispatchers.IO) { VisionClient.ask(apiKey(), model(), image, attempt) }
+            lastImage = image
+            turns = attempt + Turn(false, answer)
+            lastAnswer = answer
+            say(answer)
+        } catch (e: VisionException) {
+            say(getString(R.string.error_prefix, e.message ?: ""))
+        } catch (e: IOException) {
+            say(getString(R.string.error_network))
+        }
+    }
+
+    private fun askByVoice() {
+        if (!ready()) return
+        listen(
+            onText = { captureAndAsk(Mode.AUTO, it) },
+            onSilence = { say(getString(R.string.not_heard)); handler.postDelayed({ captureAndAsk(Mode.AUTO, null) }, 2500) },
+        )
+    }
+
+    private fun followUp() {
+        if (!ready()) return
+        val image = lastImage
+        if (image == null || turns.isEmpty()) { say(getString(R.string.no_image)); return }
+        listen(
+            onText = { q ->
+                busy = true
+                lifecycleScope.launch {
+                    try { send(image, turns + Turn(true, "سؤال آخر عن الصورة نفسها: $q")) } finally { busy = false }
+                }
+            },
+            onSilence = { say(getString(R.string.not_heard_follow)) },
+        )
+    }
+
+    // ---------- الاستماع ----------
+
+    private fun listen(onText: (String) -> Unit, onSilence: () -> Unit) {
+        if (!has(Manifest.permission.RECORD_AUDIO)) {
+            say(getString(R.string.need_mic))
+            permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { say(getString(R.string.no_speech_service)); return }
+        tts.stop()
+        binding.status.text = getString(R.string.listening)
+        val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { recognizer = it }
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(results: Bundle?) {
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                if (text.isNullOrEmpty()) onSilence() else onText(text)
+            }
+            override fun onError(error: Int) {
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> onSilence()
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> say(getString(R.string.error_network))
+                    else -> say(getString(R.string.no_speech_service))
+                }
+            }
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-IQ")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-IQ")
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        // نغمة قصيرة تُعلم المستخدم ببدء الاستماع، ثم يبدأ التسجيل بعد انتهائها.
+        tone.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+        handler.postDelayed({ rec.startListening(intent) }, 300)
+    }
+
+    // ---------- الضوء والإعدادات ----------
+
+    private fun toggleTorch() {
+        val wanted = !torchOn
+        if (source?.setTorch(wanted) == true) {
+            torchOn = wanted
+            say(getString(if (wanted) R.string.torch_on else R.string.torch_off))
+        }
+    }
+
+    private fun showSettings() {
+        tts.stop()
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val key = EditText(this).apply {
+            hint = getString(R.string.settings_key_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(apiKey())
+            textDirection = android.view.View.TEXT_DIRECTION_LTR
+        }
+        val model = EditText(this).apply {
+            hint = getString(R.string.settings_model_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setText(model())
+            textDirection = android.view.View.TEXT_DIRECTION_LTR
+        }
+        val note = TextView(this).apply { text = getString(R.string.settings_note); textSize = 15f }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, 0)
+            addView(key); addView(model); addView(note)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_title)
+            .setView(box)
+            .setPositiveButton(R.string.save) { _, _ ->
+                prefs.edit()
+                    .putString("key", key.text.toString().trim())
+                    .putString("model", model.text.toString().trim())
+                    .apply()
+                say(getString(R.string.saved))
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        recognizer?.destroy()
+        tts.shutdown()
+        shutter.release()
+        super.onDestroy()
+    }
+}

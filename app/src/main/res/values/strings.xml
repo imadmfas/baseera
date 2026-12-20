@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">بصيرة</string>
+    <string name="ask">اسأل بصوتك</string>
+    <string name="ask_desc">اسأل بصوتك عمّا أمام الكاميرا. اضغط ثم تكلم بعد النغمة.</string>
+    <string name="mode_read">قراءة</string>
+    <string name="mode_read_desc">قراءة النص الذي أمام الكاميرا</string>
+    <string name="mode_money">عملة</string>
+    <string name="mode_money_desc">تمييز العملة وعدّ المبلغ</string>
+    <string name="mode_medicine">دواء</string>
+    <string name="mode_medicine_desc">قراءة اسم الدواء وتركيزه وتاريخ انتهائه</string>
+    <string name="repeat">أعد</string>
+    <string name="repeat_desc">إعادة آخر جواب</string>
+    <string name="follow_up">سؤال آخر</string>
+    <string name="follow_up_desc">سؤال آخر عن الصورة نفسها دون التقاط جديد</string>
+    <string name="torch">ضوء</string>
+    <string name="torch_desc">تشغيل ضوء الكاميرا أو إطفاؤه</string>
+    <string name="stop">إيقاف</string>
+    <string name="stop_desc">إيقاف القراءة</string>
+    <string name="settings">إعدادات</string>
+    <string name="settings_desc">إعدادات مفتاح الخدمة والنموذج</string>
+    <string name="welcome">أهلًا بك في بصيرة. وجّه الكاميرا ثم اختر: قراءة، عملة، دواء، أو اسأل بصوتك.</string>
+    <string name="need_key">أدخل مفتاح الخدمة من الإعدادات أولًا.</string>
+    <string name="need_camera">التطبيق يحتاج إذن الكاميرا ليعمل.</string>
+    <string name="need_mic">السؤال الصوتي يحتاج إذن الميكروفون. تستطيع استعمال أزرار الأنماط دونه.</string>
+    <string name="listening">تكلم الآن</string>
+    <string name="capturing">جارٍ الالتقاط</string>
+    <string name="thinking">لحظة من فضلك</string>
+    <string name="no_previous">لا يوجد جواب سابق.</string>
+    <string name="no_image">لا توجد صورة سابقة. التقط صورة أولًا.</string>
+    <string name="no_speech_service">خدمة التعرف على الكلام غير متوفرة في هذا الهاتف. استعمل أزرار الأنماط.</string>
+    <string name="not_heard">لم أسمع سؤالًا، سأصف ما أمام الكاميرا.</string>
+    <string name="not_heard_follow">لم أسمع سؤالك. حاول مرة أخرى.</string>
+    <string name="error_network">تعذر الاتصال بالإنترنت. تحقق من الشبكة ثم حاول.</string>
+    <string name="error_prefix">حدث خطأ: %1$s</string>
+    <string name="error_camera">تعذر التقاط الصورة. حاول مرة أخرى.</string>
+    <string name="torch_on">الضوء يعمل</string>
+    <string name="torch_off">الضوء مطفأ</string>
+    <string name="settings_title">الإعدادات</string>
+    <string name="settings_key_hint">مفتاح Gemini API</string>
+    <string name="settings_model_hint">اسم النموذج</string>
+    <string name="settings_note">المفتاح يُحفظ في هذا الهاتف فقط. تحصل عليه مجانًا من aistudio.google.com/apikey. الصور تُرسل إلى خدمة Google للتحليل ولا يحفظها التطبيق.</string>
+    <string name="save">حفظ</string>
+    <string name="cancel">إلغاء</string>
+    <string name="saved">حُفظت الإعدادات.</string>
+    <string name="preview_desc">معاينة الكاميرا</string>
+</resources>
